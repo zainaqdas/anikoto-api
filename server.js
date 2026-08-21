@@ -63,14 +63,66 @@ app.get('/api/anime/:slug', async (req, res) => {
 // =========================================
 app.get('/api/episode/:slug/:episode', async (req, res) => {
   const { slug, episode } = req.params;
+
   try {
     const data = await scrapeEpisodeSources(slug, episode);
+
     if (!data.title && data.servers.length === 0) {
-      return res.status(404).json({ success: false, error: 'Episode not found' });
+      return res.status(404).json({
+        success: false,
+        error: 'Episode not found'
+      });
     }
-    res.json({ success: true, data });
+
+    // Add Supaplay server when a Megaplay server exists
+    const megaplayServers = data.servers.filter(server =>
+      typeof server.embedUrl === 'string' &&
+      server.embedUrl.includes('megaplay.buzz/stream/')
+    );
+
+    for (const server of megaplayServers) {
+      const match = server.embedUrl.match(
+        /megaplay\.buzz\/stream\/s-2\/([^/]+)\/([^/?#]+)/
+      );
+
+      if (!match) continue;
+
+      const episodeId = match[1];
+      const type = match[2];
+
+      const supaplayUrl =
+        `https://supaplay.fun/stream/s-2/${episodeId}/${type}`;
+
+      // Prevent duplicate Supaplay servers
+      const alreadyExists = data.servers.some(
+        existing =>
+          existing.embedUrl === supaplayUrl
+      );
+
+      if (!alreadyExists) {
+        data.servers.push({
+          name: 'Supaplay',
+          type: type,
+          embedUrl: supaplayUrl,
+          ...(server.skipData
+            ? { skipData: server.skipData }
+            : {})
+        });
+      }
+    }
+
+    data.totalServers = data.servers.length;
+
+    res.json({
+      success: true,
+      data
+    });
+
   } catch (error) {
-    res.status(500).json({ success: false, error: error.message });
+    res.status(500).json({
+      success: false,
+      error: error.message
+    });
   }
 });
 
